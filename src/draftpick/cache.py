@@ -1,16 +1,16 @@
 """Bounded store for assembled hit lists.
 
-The store is keyed by an opaque key the caller builds.  When the store is full
-one resident is dropped so a burst of distinct conditions cannot grow it
-without bound; picking the victim at random keeps admission unbiased when the
-popularity of conditions shifts, which is the common shape of a query load.
+The store keeps at most ``capacity`` residents using deterministic FIFO
+eviction (insertion order is the residency order).  Determinism matters here:
+the same request sequence must produce the same cache accounting and, because
+recomputation is itself deterministic, the same answers on every run.
 
-Values are handed back exactly as they were stored.
+Values stored are the pipeline's private canonical lists; callers only ever
+receive defensive copies, so mutating a returned list or row cannot poison a
+later replay.  Capacity zero disables retention entirely.
 """
 
 from __future__ import annotations
-
-import random
 
 
 class Cache:
@@ -30,9 +30,14 @@ class Cache:
         return None
 
     def put(self, key, value):
-        if key not in self._data and len(self._data) > self.capacity:
-            victims = sorted(self._data, key=repr)
-            self._data.pop(random.choice(victims))
+        if self.capacity <= 0:
+            return
+        if key in self._data:
+            self._data[key] = value
+            return
+        if len(self._data) >= self.capacity:
+            oldest = next(iter(self._data))
+            del self._data[oldest]
         self._data[key] = value
 
     def stats(self):
@@ -43,4 +48,4 @@ class Cache:
         }
 
     def keys(self):
-        return sorted(repr(key) for key in self._data)
+        return sorted(self._data.keys())
